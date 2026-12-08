@@ -1,164 +1,137 @@
-//! SigmaOS-system-monitor2 — CLI over the persistent monitor store.
-//!
-//! Commands:
-//!   monitor add <id> <name> [kind] [detail]
-//!   monitor list
-//!   event add <id> <subject> [detail] [timestamp]
-//!   event list
-//!   stats
-//!
-//! Store location: `--store PATH`, `$SIGMAOS_SYSTEM_MONITOR2_STORE`, else
-//! `$XDG_STATE_HOME/sigmaos/system-monitor2.db`.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! sigmaos-system-monitor — top/free/vmstat-style monitor.
 
-use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use system_monitor2::{Event, Monitor, SystemMonitor2};
-
-fn fail(msg: impl std::fmt::Display) -> ExitCode {
-    eprintln!("sigmaos-system-monitor2: {msg}");
-    ExitCode::FAILURE
-}
+use std::time::Duration;
+use system_monitor2 as lib;
 
 fn usage() -> ! {
-    eprintln!(
-        "usage: sigmaos-system-monitor2 [--store PATH] <command>\n\
-         \n\
-         commands:\n\
-         \x20 monitor add <id> <name> [kind] [detail]\n\
-         \x20 monitor list\n\
-         \x20 event add <id> <subject> [detail] [timestamp]\n\
-         \x20 event list\n\
-         \x20 stats"
-    );
+    eprintln!("usage: sigmaos-system-monitor <cmd> [args]");
+    eprintln!("  cpu                  CPU counters");
+    eprintln!("  mem                  memory summary");
+    eprintln!("  load                 load averages + uptime");
+    eprintln!("  top [n] [secs]       top processes by CPU% (default 10, 1s)");
+    eprintln!("  net                  interface counters");
+    eprintln!("  disk                 disk I/O counters");
+    eprintln!("  procs                process count by state");
     std::process::exit(2);
 }
 
-fn store_path(args: &[String]) -> Result<(PathBuf, Vec<String>), ExitCode> {
-    let mut path = std::env::var("SIGMAOS_SYSTEM_MONITOR2_STORE")
-        .map(PathBuf::from)
-        .ok()
-        .or_else(|| {
-            std::env::var("XDG_STATE_HOME")
-                .ok()
-                .map(|d| PathBuf::from(d).join("sigmaos/system-monitor2.db"))
-        })
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join(".local/state/sigmaos/system-monitor2.db"))
-        })
-        .unwrap_or_else(|| PathBuf::from("system-monitor2.db"));
-    let mut rest = Vec::new();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if a == "--store" {
-            match it.next() {
-                Some(p) => path = PathBuf::from(p),
-                None => return Err(fail("--store requires a path")),
-            }
-        } else {
-            rest.push(a.clone());
-        }
-    }
-    Ok((path, rest))
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+fn mib(kb: u64) -> f64 {
+    kb as f64 / 1024.0
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() < 2 {
         usage();
     }
-    let (path, rest) = match store_path(&args) {
-        Ok(v) => v,
-        Err(code) => return code,
-    };
-    let mut store = match SystemMonitor2::load_from(&path) {
-        Ok(s) => s,
-        Err(e) => return fail(format!("cannot load {}: {e}", path.display())),
-    };
-    let (cmd, rest) = match rest.split_first() {
-        Some((c, sub)) => (c.as_str(), sub),
-        None => usage(),
-    };
-
-    let mut dirty = false;
-    match cmd {
-        "monitor" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, name) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(n)) => (i.clone(), n.clone()),
-                    _ => usage(),
-                };
-                let kind = rest.get(3).cloned().unwrap_or_else(|| "default".into());
-                let detail = rest.get(4).cloned().unwrap_or_default();
-                match store.add_monitor(Monitor {
-                    id,
-                    name,
-                    kind,
-                    detail,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
-                }
+    match args[1].as_str() {
+        "cpu" => {
+            if let Some(c) = lib::cpu_counters() {
+                println!(
+                    "user={} nice={} system={} idle={} iowait={} irq={} softirq={} steal={}",
+                    c.user, c.nice, c.system, c.idle, c.iowait, c.irq, c.softirq, c.steal
+                );
+                println!("total_jiffies={} busy={}", c.total(), c.busy());
+            } else {
+                return ExitCode::FAILURE;
             }
-            Some("list") => {
-                for it in store.monitors() {
-                    println!("{}\t{}\t{}\t{}", it.id, it.name, it.kind, it.detail);
-                }
+            ExitCode::SUCCESS
+        }
+        "mem" => match lib::meminfo() {
+            Some(m) => {
+                println!("total:      {:>10.1} MiB", mib(m.total));
+                println!(
+                    "used:       {:>10.1} MiB ({:.1}%)",
+                    mib(m.used()),
+                    m.used_pct()
+                );
+                println!("free:       {:>10.1} MiB", mib(m.free));
+                println!("available:  {:>10.1} MiB", mib(m.available));
+                println!("buffers:    {:>10.1} MiB", mib(m.buffers));
+                println!("cached:     {:>10.1} MiB", mib(m.cached));
+                println!("swap total: {:>10.1} MiB", mib(m.swap_total));
+                println!(
+                    "swap used:  {:>10.1} MiB ({:.1}%)",
+                    mib(m.swap_total - m.swap_free),
+                    m.swap_used_pct()
+                );
+                println!("slab:       {:>10.1} MiB", mib(m.slab));
+                ExitCode::SUCCESS
             }
-            _ => usage(),
+            None => ExitCode::FAILURE,
         },
-        "event" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, subject) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(s)) => (i.clone(), s.clone()),
-                    _ => usage(),
-                };
-                let detail = rest.get(3).cloned().unwrap_or_default();
-                let timestamp = match rest.get(4) {
-                    Some(t) => match t.parse::<u64>() {
-                        Ok(v) => v,
-                        Err(_) => return fail(format!("invalid timestamp: {t}")),
-                    },
-                    None => now(),
-                };
-                match store.add_event(Event {
-                    id,
-                    subject,
-                    detail,
-                    timestamp,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
-                }
+        "load" => match (lib::loadavg(), lib::uptime()) {
+            (Some(l), Some(u)) => {
+                println!(
+                    "load: {:.2} {:.2} {:.2}  tasks: {}/{}",
+                    l.l1, l.l5, l.l15, l.running, l.total
+                );
+                println!("uptime: {:.0}s ({:.1}h)", u, u / 3600.0);
+                ExitCode::SUCCESS
             }
-            Some("list") => {
-                for e in store.events() {
-                    println!("{}\t{}\t{}\t{}", e.id, e.subject, e.timestamp, e.detail);
-                }
-            }
-            _ => usage(),
+            _ => ExitCode::FAILURE,
         },
-        "stats" => {
-            println!("monitors: {}", store.monitor_count());
-            println!("events: {}", store.event_count());
+        "top" => {
+            let n: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(10);
+            let secs: u64 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1);
+            let (cpu, procs) = lib::sample(Duration::from_secs(secs));
+            println!("cpu: {:.1}%  ({} processes)", cpu, procs.len());
+            println!(
+                "{:>7} {:>6} {:>8} {:<12} COMM",
+                "PID", "CPU%", "RSS_MB", "STATE"
+            );
+            for (p, pct) in procs.iter().take(n) {
+                println!(
+                    "{:>7} {:>6.1} {:>8.1} {:<12} {}",
+                    p.pid,
+                    pct,
+                    p.rss_pages as f64 * 4.0 / 1024.0,
+                    lib::state_name(p.state),
+                    p.comm
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        "net" => {
+            let m = lib::net_dev();
+            if m.is_empty() {
+                return ExitCode::FAILURE;
+            }
+            for (name, d) in &m {
+                println!(
+                    "{:<12} rx={:>12}B tx={:>12}B rx_err={} tx_err={}",
+                    name, d.rx_bytes, d.tx_bytes, d.rx_errs, d.tx_errs
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        "disk" => {
+            let m = lib::diskstats();
+            if m.is_empty() {
+                return ExitCode::FAILURE;
+            }
+            for (name, d) in &m {
+                println!(
+                    "{:<12} read={:>10} sectors write={:>10} in_flight={}",
+                    name, d.read_sectors, d.write_sectors, d.ios_in_progress
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        "procs" => {
+            let procs = lib::scan_processes();
+            let mut by_state: std::collections::BTreeMap<char, usize> = Default::default();
+            for p in &procs {
+                *by_state.entry(p.state).or_insert(0) += 1;
+            }
+            println!("{} processes", procs.len());
+            for (s, n) in by_state {
+                println!("  {} {:<12} {}", s, lib::state_name(s), n);
+            }
+            ExitCode::SUCCESS
         }
         _ => usage(),
     }
-
-    if dirty {
-        if let Err(e) = store.save_to(&path) {
-            return fail(format!("cannot save {}: {e}", path.display()));
-        }
-    }
-    ExitCode::SUCCESS
 }
