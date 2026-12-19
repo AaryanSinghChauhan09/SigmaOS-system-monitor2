@@ -1,6 +1,6 @@
 ---
 name: sigmaos-system-monitor2-maintenance
-description: Maintain SigmaOS-system-monitor2 (system): System Monitor system monitor compatibility layer for SigmaOS
+description: "Maintain SigmaOS-system-monitor2 (system): System Monitor system monitor compatibility layer for SigmaOS"
 ---
 
 # SigmaOS-system-monitor2 Maintenance & Parity Skill
