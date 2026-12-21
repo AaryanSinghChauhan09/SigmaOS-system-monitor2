@@ -4,7 +4,7 @@ System Monitor system monitor compatibility layer for SigmaOS
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `sigmaos-system-monitor2`
 - **Maturity:** Implemented
 - **Language:** rust
 
