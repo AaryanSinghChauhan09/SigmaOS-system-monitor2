@@ -7,7 +7,7 @@ description = "System Monitor system monitor compatibility layer for SigmaOS"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-system-monitor2"]
 depends_on = []
 
 [maturity]
