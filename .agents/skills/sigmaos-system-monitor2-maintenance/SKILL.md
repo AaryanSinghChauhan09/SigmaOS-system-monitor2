@@ -20,7 +20,7 @@ Use this skill whenever modifying `SigmaOS-system-monitor2` code, tests, manifes
 | **Language** | rust |
 | **License** | GPL-3.0-or-later |
 | **Tier** | Tier 2 |
-| **Provides** | "component" |
+| **Provides** | "sigmaos-system-monitor2" |
 | **Depends on** | None declared |
 
 ## 2. Current Status
